@@ -1,0 +1,157 @@
+services:
+  plex-flow-api:
+    build:
+      context: ./api
+    container_name: plex-flow-api
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-local-secret}
+      APP_PASSWORD: ${APP_PASSWORD:-change-me}
+      PROWLARR_URL: ${PROWLARR_URL:-http://prowlarr:9696}
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY:-}
+      RADARR_URL: ${RADARR_URL:-http://radarr:7878}
+      RADARR_API_KEY: ${RADARR_API_KEY:-}
+      RADARR_QUALITY_PROFILE: ${RADARR_QUALITY_PROFILE:-Plex Flow 1080p}
+      SONARR_URL: ${SONARR_URL:-http://sonarr:8989}
+      SONARR_API_KEY: ${SONARR_API_KEY:-}
+      SONARR_QUALITY_PROFILE: ${SONARR_QUALITY_PROFILE:-HD - 720p/1080p}
+      MINIMUM_SEEDERS: ${MINIMUM_SEEDERS:-10}
+      APPLY_RELEASE_RULES_ON_STARTUP: ${APPLY_RELEASE_RULES_ON_STARTUP:-true}
+      QBITTORRENT_URL: ${QBITTORRENT_URL:-http://qbittorrent:8080}
+      QBITTORRENT_USER: ${QBITTORRENT_USER:-admin}
+      QBITTORRENT_PASS: ${QBITTORRENT_PASS:-adminadmin}
+      QBITTORRENT_CATEGORY: ${QBITTORRENT_CATEGORY:-movies}
+      QBITTORRENT_TV_CATEGORY: ${QBITTORRENT_TV_CATEGORY:-series}
+      MOVIES_PATH: ${MOVIES_PATH:-/data/media/movies}
+      TV_PATH: ${TV_PATH:-/data/media/tv}
+      MOVIES_DOWNLOAD_PATH: ${MOVIES_DOWNLOAD_PATH:-/data/torrents/complete/movies}
+      TV_DOWNLOAD_PATH: ${TV_DOWNLOAD_PATH:-/data/torrents/complete/tv}
+      INCOMPLETE_PATH: ${INCOMPLETE_PATH:-/data/torrents/incomplete}
+    ports:
+      - "3000:3000"
+    depends_on:
+      qbittorrent:
+        condition: service_healthy
+      prowlarr:
+        condition: service_healthy
+      radarr:
+        condition: service_healthy
+      sonarr:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - plex-flow
+
+  plex-flow-web:
+    image: nginx:1.27-alpine
+    container_name: plex-flow-web
+    restart: unless-stopped
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+    ports:
+      - "8088:80"
+    depends_on:
+      plex-flow-api:
+        condition: service_healthy
+    networks:
+      - plex-flow
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Africa/Johannesburg}
+      WEBUI_PORT: 8080
+    volumes:
+      - ./config/qbittorrent:/config
+      - ${MEDIA_ROOT:-./data}:/data
+    ports:
+      - "8080:8080"
+      - "6881:6881"
+      - "6881:6881/udp"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - plex-flow
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Africa/Johannesburg}
+    volumes:
+      - ./config/prowlarr:/config
+    ports:
+      - "9696:9696"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9696/ping >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - plex-flow
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Africa/Johannesburg}
+    volumes:
+      - ./config/radarr:/config
+      - ${MEDIA_ROOT:-./data}:/data
+    ports:
+      - "7878:7878"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:7878/ping >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - plex-flow
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Africa/Johannesburg}
+    volumes:
+      - ./config/sonarr:/config
+      - ${MEDIA_ROOT:-./data}:/data
+    ports:
+      - "8989:8989"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8989/ping >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - plex-flow
+
+networks:
+  plex-flow:
+    driver: bridge

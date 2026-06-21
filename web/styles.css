@@ -1,0 +1,1038 @@
+:root {
+  color-scheme: light;
+  --page: #f1f1ef;
+  --surface: #ffffff;
+  --surface-soft: #f7f7f4;
+  --surface-strong: #eeeeea;
+  --text: #050505;
+  --muted: #72726d;
+  --line: #e5e5df;
+  --line-strong: #d2d2ca;
+  --accent: #050505;
+  --success: #17694f;
+  --danger: #b42318;
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.08);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  border: 0;
+  cursor: pointer;
+}
+
+.shell {
+  width: min(1040px, calc(100% - 20px));
+  min-height: calc(100vh - 20px);
+  margin: 10px auto;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  box-shadow: var(--shadow);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.brand-mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  font-size: 0.85rem;
+  font-weight: 950;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.02rem;
+  line-height: 1.1;
+  font-weight: 950;
+}
+
+.brand p,
+.status-line,
+.meta,
+label span,
+.overview,
+.setup-card p,
+.login-copy p,
+.section-head p,
+.segment small {
+  color: var(--muted);
+}
+
+.brand p {
+  margin-top: 3px;
+  font-size: 0.84rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.panel,
+.workspace {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  overflow: hidden;
+}
+
+.panel {
+  display: grid;
+  gap: 24px;
+  padding: 22px;
+  background: linear-gradient(180deg, white, var(--surface-soft));
+}
+
+.login-copy {
+  display: grid;
+  gap: 12px;
+}
+
+.login-copy h2 {
+  max-width: 720px;
+  font-size: clamp(2.25rem, 8vw, 5.2rem);
+  line-height: 0.96;
+  font-weight: 950;
+  letter-spacing: 0;
+}
+
+.login-copy p {
+  max-width: 540px;
+  font-size: 1rem;
+  line-height: 1.65;
+  font-weight: 750;
+}
+
+.stack {
+  display: grid;
+  gap: 14px;
+}
+
+label {
+  display: grid;
+  gap: 7px;
+}
+
+label span {
+  font-size: 0.82rem;
+  font-weight: 850;
+}
+
+input {
+  width: 100%;
+  min-height: 52px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: white;
+  color: var(--text);
+  padding: 0 18px;
+  outline: none;
+}
+
+input:focus {
+  border-color: var(--text);
+  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.08);
+}
+
+.primary-button,
+.icon-button,
+.download-button,
+.secondary-button {
+  min-height: 52px;
+  border-radius: 999px;
+  font-weight: 950;
+}
+
+.primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--accent);
+  color: white;
+}
+
+.icon-button {
+  width: 52px;
+  height: 52px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: var(--accent);
+  color: white;
+  font-size: 1.12rem;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.icon-button.subtle {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+.health-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.health-row {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.86rem;
+  font-weight: 850;
+}
+
+.health-state {
+  color: var(--success);
+  font-size: 0.78rem;
+  font-weight: 950;
+}
+
+.health-state.warning {
+  color: var(--danger);
+}
+
+.tab {
+  min-height: 46px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 950;
+}
+
+.tab.active {
+  color: white;
+  background: var(--accent);
+}
+
+.view {
+  padding: 16px;
+}
+
+.section-head {
+  display: grid;
+  gap: 12px;
+  padding: 6px 0 18px;
+}
+
+.section-head h2 {
+  max-width: 720px;
+  margin-top: 8px;
+  font-size: clamp(2rem, 8vw, 4.25rem);
+  line-height: 0.98;
+  font-weight: 950;
+  letter-spacing: 0;
+}
+
+.section-head p {
+  max-width: 560px;
+  line-height: 1.55;
+  font-weight: 750;
+}
+
+.section-head.compact h2 {
+  font-size: clamp(1.7rem, 6vw, 3.2rem);
+}
+
+.eyebrow {
+  width: fit-content;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 950;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.search-panel {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface-soft);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.segment {
+  min-height: 58px;
+  display: grid;
+  place-items: center;
+  gap: 2px;
+  border-radius: 16px;
+  background: white;
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-weight: 950;
+}
+
+.segment small {
+  font-size: 0.72rem;
+  font-weight: 850;
+}
+
+.segment.active {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+
+.segment.active small {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.search-row {
+  display: grid;
+  grid-template-columns: 1fr 52px;
+  gap: 10px;
+}
+
+.status-line {
+  min-height: 22px;
+  margin: 14px 2px;
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.result-list {
+  display: grid;
+  gap: 12px;
+}
+
+.empty-state {
+  display: grid;
+  gap: 8px;
+  padding: 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface-soft);
+}
+
+.availability-pill {
+  background: #fff3cd;
+  color: #5f4700;
+  border-color: #e7cf7a;
+}
+
+.empty-state strong {
+  font-size: 1rem;
+  font-weight: 950;
+}
+
+.empty-state span {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 750;
+  line-height: 1.45;
+}
+
+.item,
+.download-item,
+.setup-card {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: white;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 14px;
+  padding: 12px;
+}
+
+.poster {
+  min-height: 138px;
+  border-radius: 15px;
+  background:
+    linear-gradient(135deg, rgba(0, 0, 0, 0.08), transparent 48%),
+    var(--surface-soft);
+  background-size: cover;
+  background-position: center;
+}
+
+.item-body {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.item-title {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.18;
+  font-weight: 950;
+  overflow-wrap: anywhere;
+}
+
+.overview {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  font-weight: 700;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.context-line {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.result-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.76rem;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-weight: 900;
+}
+
+.download-button {
+  width: fit-content;
+  min-height: 42px;
+  padding: 0 17px;
+  background: var(--accent);
+  color: white;
+}
+
+.season-browser {
+  grid-column: 1 / -1;
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.season-row {
+  border-bottom: 1px solid var(--line);
+}
+
+.season-row:last-child {
+  border-bottom: 0;
+}
+
+.season-row summary {
+  min-height: 68px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.season-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure-icon {
+  font-size: 1.45rem;
+  font-weight: 900;
+  transition: transform 160ms ease;
+}
+
+.season-row[open] .disclosure-icon {
+  transform: rotate(90deg);
+}
+
+.season-copy,
+.episode-copy,
+.release-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.season-copy strong,
+.episode-copy strong,
+.release-copy strong {
+  overflow-wrap: anywhere;
+}
+
+.season-copy small,
+.episode-copy span,
+.release-warning {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 750;
+}
+
+.season-download,
+.episode-download,
+.episode-options,
+.release-download {
+  min-height: 38px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 900;
+}
+
+.season-download,
+.episode-download,
+.release-download {
+  background: var(--accent);
+  color: white;
+}
+
+.episode-options {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+.icon-action {
+  width: 42px;
+  height: 42px;
+  min-height: 42px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 42px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.12rem;
+  line-height: 1;
+}
+
+.download-button,
+.secondary-button,
+.season-download,
+.release-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.episode-list {
+  display: grid;
+  padding: 0 0 8px 32px;
+}
+
+.season-feedback {
+  margin: 10px 14px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #e9f6ee;
+  color: #174d2c;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.season-feedback.warning {
+  background: #fff3cd;
+  color: #5f4700;
+}
+
+.episode-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 62px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.episode-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.release-list {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.movie-releases {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.release-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.release-choice.rejected {
+  opacity: 0.66;
+}
+
+.release-choice.recommended-release {
+  border-color: var(--success);
+}
+
+.recommended-release .recommended {
+  background: var(--success);
+  color: white;
+}
+
+.release-warning:empty {
+  display: none;
+}
+
+.season-download:disabled,
+.episode-download:disabled,
+.episode-options:disabled,
+.release-download:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.download-item {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+
+.activity-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.activity-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.season-activity-group {
+  padding: 0;
+  overflow: hidden;
+}
+
+.season-activity-group > summary {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.season-activity-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.activity-disclosure {
+  font-size: 1.3rem;
+  font-weight: 950;
+  transform: rotate(0deg);
+  transition: transform 160ms ease;
+}
+
+.season-activity-group[open] .activity-disclosure {
+  transform: rotate(90deg);
+}
+
+.season-activity-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.season-activity-copy .activity-source,
+.activity-child-copy span {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 750;
+}
+
+.season-activity-group > .progress-track,
+.season-activity-group > .season-activity-meta {
+  margin-inline: 14px;
+}
+
+.season-activity-group > .season-activity-meta {
+  margin-top: 10px;
+  margin-bottom: 14px;
+}
+
+.season-activity-children {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.activity-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 0.45fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--surface-soft);
+}
+
+.activity-child + .activity-child {
+  border-top: 1px solid var(--line);
+}
+
+.activity-child-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.activity-child-copy strong {
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+}
+
+.activity-control {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+}
+
+.activity-remove {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+}
+
+.phase-label {
+  color: var(--text);
+  font-weight: 950;
+}
+
+.phase-attention {
+  border-color: var(--danger);
+}
+
+.phase-ready {
+  border-color: var(--success);
+}
+
+.activity-message {
+  color: var(--danger);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  font-weight: 800;
+}
+
+.progress-track {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-strong);
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--success);
+}
+
+.setup-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.setup-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+
+.setup-card h2 {
+  font-size: 1.05rem;
+  font-weight: 950;
+}
+
+.setup-card p {
+  line-height: 1.55;
+  font-weight: 750;
+}
+
+.action-card {
+  border-color: var(--accent);
+  background: #f7f7f5;
+}
+
+.secondary-button {
+  width: fit-content;
+  padding: 0 20px;
+  background: white;
+  color: var(--accent);
+  border: 1px solid var(--line-strong);
+}
+
+.mini-status {
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.setup-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  font-weight: 950;
+}
+
+.download-button:disabled,
+.primary-button:disabled,
+.icon-button:disabled,
+.secondary-button:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
+.toast {
+  position: fixed;
+  z-index: 20;
+  top: 18px;
+  right: 18px;
+  width: fit-content;
+  max-width: min(360px, calc(100vw - 36px));
+  min-height: 40px;
+  padding: 9px 13px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+  box-shadow: var(--shadow);
+  font-size: 0.84rem;
+  font-weight: 950;
+}
+
+.is-busy::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: button-spin 0.7s linear infinite;
+}
+
+@keyframes button-spin {
+  to { transform: rotate(360deg); }
+}
+
+.hidden {
+  display: none !important;
+}
+
+.error {
+  color: var(--danger);
+}
+
+@media (max-width: 420px) {
+  .shell {
+    width: 100%;
+    min-height: 100vh;
+    margin: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+
+  .season-activity-group > summary {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+
+  .season-activity-group > summary .activity-controls {
+    grid-column: 2 / -1;
+  }
+
+  .activity-child {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .activity-child > .progress-track,
+  .activity-child > .meta {
+    grid-column: 1 / -1;
+  }
+
+  .item {
+    grid-template-columns: 76px 1fr;
+  }
+
+  .poster {
+    min-height: 116px;
+  }
+
+  .season-row summary {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+
+  .season-download {
+    grid-column: 2;
+    width: fit-content;
+  }
+
+  .episode-list {
+    padding-left: 18px;
+  }
+
+  .episode-row,
+  .release-choice {
+    grid-template-columns: 1fr;
+  }
+
+  .episode-actions {
+    justify-content: flex-start;
+  }
+
+  .release-list {
+    grid-column: 1;
+  }
+
+  .movie-releases {
+    grid-column: 1 / -1;
+  }
+
+  .release-download {
+    width: fit-content;
+  }
+}
+
+@media (min-width: 760px) {
+  .shell {
+    margin: 24px auto;
+    min-height: calc(100vh - 48px);
+    padding: 30px;
+  }
+
+  .panel,
+  .view {
+    padding: 30px;
+  }
+
+  .stack {
+    max-width: 560px;
+  }
+
+  .search-panel {
+    grid-template-columns: 260px 1fr;
+    align-items: center;
+  }
+
+  .setup-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .item {
+    grid-template-columns: 116px minmax(0, 1fr);
+    align-items: start;
+    padding: 14px;
+  }
+
+  .download-button {
+    align-self: end;
+    justify-self: start;
+  }
+
+  .poster {
+    min-height: 172px;
+  }
+}

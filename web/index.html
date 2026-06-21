@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101820">
+    <title>Plex Flow</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="stylesheet" href="/styles.css?v=21">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">▶</span>
+          <div>
+            <h1>Plex Flow</h1>
+            <p id="connectionText">Home server remote</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-button hidden" id="settingsButton" type="button" title="Settings" aria-label="Settings">
+            <span aria-hidden="true">⚙</span>
+          </button>
+          <button class="icon-button hidden" id="refreshButton" type="button" title="Refresh activity" aria-label="Refresh activity">
+            <span aria-hidden="true">↻</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="panel" id="loginPanel">
+        <div class="login-copy">
+          <p class="eyebrow">Home server remote</p>
+          <h2>Request media without opening five dashboards.</h2>
+          <p>Search once, send it to Radarr or Sonarr, then watch qBittorrent handle the transfer.</p>
+        </div>
+        <form id="loginForm" class="stack">
+          <label>
+            <span>API URL</span>
+            <input id="apiUrlInput" name="apiUrl" type="url" inputmode="url" autocomplete="url" required>
+          </label>
+          <label>
+            <span>Password</span>
+            <input id="passwordInput" name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <button class="primary-button" type="submit">
+            <span aria-hidden="true">→</span>
+            Connect
+          </button>
+        </form>
+      </section>
+
+      <section class="workspace hidden" id="appPanel">
+        <nav class="tabs" aria-label="Views">
+          <button class="tab active" type="button" data-view="searchView">Request</button>
+          <button class="tab" type="button" data-view="downloadsView">Activity</button>
+        </nav>
+
+        <section id="searchView" class="view">
+          <div class="section-head">
+            <div>
+              <h2>What do you want to add?</h2>
+            </div>
+          </div>
+          <div class="search-panel">
+            <div class="segmented" role="group" aria-label="Media type">
+              <button class="segment active" type="button" data-type="movie">
+                <span>Movie</span>
+              </button>
+              <button class="segment" type="button" data-type="series">
+                <span>Series</span>
+              </button>
+            </div>
+            <form id="searchForm" class="search-row">
+              <input id="searchInput" name="query" type="search" placeholder="Search movies" autocomplete="off" minlength="2" required>
+              <button class="icon-button solid" type="submit" title="Search" aria-label="Search">
+                <span aria-hidden="true">⌕</span>
+              </button>
+            </form>
+          </div>
+          <div class="status-line" id="searchStatus">Pick a type, search a title, then add the correct match.</div>
+          <div class="result-list" id="resultsList"></div>
+        </section>
+
+        <section id="downloadsView" class="view hidden">
+          <div class="section-head compact">
+            <div>
+              <p class="eyebrow">Media lifecycle</p>
+              <h2>Activity</h2>
+            </div>
+            <p>Tracks downloads, imports, completed media, and failures across the stack.</p>
+          </div>
+          <div class="status-line" id="downloadsStatus">No active downloads yet.</div>
+          <div class="result-list" id="downloadsList"></div>
+        </section>
+
+        <section id="setupView" class="view hidden">
+          <div class="section-head compact">
+            <div>
+              <p class="eyebrow">Admin</p>
+              <h2>Settings</h2>
+            </div>
+            <button class="icon-button subtle" id="settingsCloseButton" type="button" title="Close settings" aria-label="Close settings">×</button>
+          </div>
+          <div class="status-line" id="stackStatus">Checking services...</div>
+          <div class="health-list" id="healthList"></div>
+          <div class="setup-grid">
+            <article class="setup-card action-card">
+              <span class="setup-icon">✓</span>
+              <h2>Release rules</h2>
+              <p>Apply compact 1080p size caps and minimum seeders to Radarr and Sonarr.</p>
+              <button class="secondary-button" id="releaseRulesButton" type="button">Apply rules</button>
+              <div class="mini-status" id="releaseRulesStatus">Minimum seeders: 10</div>
+            </article>
+            <article class="setup-card">
+              <span class="setup-icon">1</span>
+              <h2>Connect indexers</h2>
+              <p>Add working indexers in Prowlarr, then sync them to Radarr and Sonarr.</p>
+            </article>
+            <article class="setup-card">
+              <span class="setup-icon">2</span>
+              <h2>Set download clients</h2>
+              <p>Radarr and Sonarr should use qBittorrent with separate movie and series categories.</p>
+            </article>
+            <article class="setup-card">
+              <span class="setup-icon">3</span>
+              <h2>Point Plex</h2>
+              <p>Plex reads clean imports from /data/media/movies and /data/media/tv.</p>
+            </article>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <div class="toast hidden" id="toast" role="status"></div>
+
+    <script src="/app.js?v=21" type="module"></script>
+  </body>
+</html>
