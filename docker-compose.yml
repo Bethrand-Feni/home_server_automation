@@ -108,6 +108,18 @@ services:
     networks:
       - plex-flow
 
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:v3.5.0
+    container_name: flaresolverr
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      TZ: ${TZ:-Africa/Johannesburg}
+    expose:
+      - "8191"
+    networks:
+      - plex-flow
+
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr

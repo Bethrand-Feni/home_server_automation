@@ -49,21 +49,43 @@ export function isOlderTitle(year, currentYear = new Date().getFullYear(), thres
   return releaseYear > 0 && currentYear - releaseYear > thresholdYears;
 }
 
-export function findUncoveredEpisodes(episodes = [], queueRecords = [], seasonNumber, now = Date.now()) {
-  const queuedEpisodeIds = new Set(queueRecords.map((record) => Number(record.episodeId || record.episode?.id)).filter(Boolean));
+export function findUncoveredAiredEpisodes(episodes = [], queueRecords = [], recentGrabbedEpisodeIds = [], seasonNumber, now = Date.now()) {
+  const coveredIds = new Set([
+    ...queueRecords.map((record) => Number(record.episodeId || record.episode?.id)).filter(Boolean),
+    ...recentGrabbedEpisodeIds.map(Number).filter(Boolean)
+  ]);
   return episodes
     .filter((episode) => Number(episode.seasonNumber) === Number(seasonNumber))
-    .filter((episode) => episode.monitored && !episode.hasFile && !queuedEpisodeIds.has(Number(episode.id)))
-    .filter((episode) => episode.airDateUtc && new Date(episode.airDateUtc).getTime() <= now)
+    .filter((episode) => episode.monitored && !episode.hasFile)
+    .filter((episode) => !episode.airDateUtc || new Date(episode.airDateUtc).getTime() <= now)
+    .filter((episode) => !coveredIds.has(Number(episode.id)))
     .sort((a, b) => Number(a.episodeNumber) - Number(b.episodeNumber));
 }
 
-export function groupSeriesSeasons(series, episodes = []) {
+export function groupSeriesSeasons(series, episodes = [], queueRecords = [], recentGrabbedEpisodeIds = [], now = Date.now()) {
   const seasonMetadata = new Map((series.seasons || []).map((season) => [Number(season.seasonNumber), season]));
   const grouped = new Map();
+  const queuedByEpisode = new Map();
+  for (const record of queueRecords) {
+    const episodeId = Number(record.episodeId || record.episode?.id || 0);
+    if (episodeId) queuedByEpisode.set(episodeId, record);
+  }
+  const recentlyGrabbed = new Set(recentGrabbedEpisodeIds.map(Number));
 
   for (const episode of episodes) {
     const seasonNumber = Number(episode.seasonNumber);
+    const queueRecord = queuedByEpisode.get(Number(episode.id));
+    const hasAttention = queueRecord && (queueRecord.status === "warning" || queueRecord.trackedDownloadStatus === "warning");
+    const aired = !episode.airDateUtc || new Date(episode.airDateUtc).getTime() <= now;
+    const availability = episode.hasFile
+      ? "downloaded"
+      : hasAttention
+        ? "needs_attention"
+        : queueRecord
+          ? "downloading"
+          : recentlyGrabbed.has(Number(episode.id))
+            ? "searching"
+            : !episode.monitored || !aired ? "unavailable" : "available";
     if (!grouped.has(seasonNumber)) grouped.set(seasonNumber, []);
     grouped.get(seasonNumber).push({
       id: episode.id,
@@ -72,7 +94,9 @@ export function groupSeriesSeasons(series, episodes = []) {
       overview: episode.overview || "",
       airDateUtc: episode.airDateUtc || null,
       monitored: Boolean(episode.monitored),
-      hasFile: Boolean(episode.hasFile)
+      hasFile: Boolean(episode.hasFile),
+      availability,
+      queueStatus: queueRecord?.status || queueRecord?.trackedDownloadState || ""
     });
   }
 
@@ -81,11 +105,21 @@ export function groupSeriesSeasons(series, episodes = []) {
     .sort((a, b) => a - b)
     .map((seasonNumber) => {
       const seasonEpisodes = (grouped.get(seasonNumber) || []).sort((a, b) => a.episodeNumber - b.episodeNumber);
+      const pendingEpisodes = seasonEpisodes.filter((episode) => episode.monitored && episode.availability !== "unavailable" && !episode.hasFile);
+      const blockedEpisodes = pendingEpisodes.filter((episode) => ["downloading", "searching", "needs_attention"].includes(episode.availability));
+      const availability = seasonEpisodes.length > 0 && seasonEpisodes.every((episode) => episode.hasFile)
+        ? "downloaded"
+        : pendingEpisodes.length > 0 && blockedEpisodes.length === pendingEpisodes.length
+          ? blockedEpisodes.some((episode) => episode.availability === "needs_attention") ? "needs_attention" : "downloading"
+          : pendingEpisodes.some((episode) => episode.availability === "available") ? "available" : "unavailable";
       return {
         seasonNumber,
         monitored: Boolean(seasonMetadata.get(seasonNumber)?.monitored),
         episodeCount: seasonEpisodes.length,
         downloadedCount: seasonEpisodes.filter((episode) => episode.hasFile).length,
+        activeCount: blockedEpisodes.length,
+        missingCount: pendingEpisodes.filter((episode) => episode.availability === "available").length,
+        availability,
         episodes: seasonEpisodes
       };
     });
@@ -192,11 +226,11 @@ export function groupSeasonActivity(items = []) {
 
   const seasons = [...grouped.entries()].map(([key, children]) => {
     children.sort((a, b) => (a.episodeNumber || 0) - (b.episodeNumber || 0));
-    const weightedChildren = children.filter((child) => Number(child.size || 0) > 0);
-    const totalSize = weightedChildren.reduce((sum, child) => sum + Number(child.size), 0);
-    const progress = totalSize > 0
-      ? weightedChildren.reduce((sum, child) => sum + Number(child.progress || 0) * Number(child.size), 0) / totalSize
-      : children.reduce((sum, child) => sum + Number(child.progress || 0), 0) / children.length;
+    const totalSize = children.reduce((sum, child) => sum + Number(child.size || 0), 0);
+    const representedEpisodes = children.reduce((sum, child) => sum + Number(child.itemCount || 1), 0);
+    const progress = representedEpisodes > 0
+      ? children.reduce((sum, child) => sum + Number(child.progress || 0) * Number(child.itemCount || 1), 0) / representedEpisodes
+      : 0;
     const phase = children.some((child) => child.phase === "attention")
       ? "attention"
       : children.some((child) => child.phase === "downloading")
@@ -228,6 +262,149 @@ export function groupSeasonActivity(items = []) {
   });
 
   return [...seasons, ...standalone];
+}
+
+export function mergeSeasonEpisodeActivity(group, episodes = [], now = Date.now()) {
+  const seasonEpisodes = episodes
+    .filter((episode) => Number(episode.seasonNumber) === Number(group.seasonNumber))
+    .filter((episode) => episode.monitored !== false)
+    .filter((episode) => !episode.airDateUtc || new Date(episode.airDateUtc).getTime() <= now);
+  const downloaded = seasonEpisodes.filter((episode) => episode.hasFile);
+  const downloadedNumbers = new Set(downloaded.map((episode) => Number(episode.episodeNumber)));
+  const childNumbers = new Set(group.children.flatMap((child) => child.episodeNumbers?.length
+    ? child.episodeNumbers.map(Number)
+    : [Number(child.episodeNumber)]).filter(Boolean));
+  const activeNumbers = new Set(group.children
+    .filter((child) => !["ready", "seeding"].includes(child.phase))
+    .flatMap((child) => child.episodeNumbers?.length ? child.episodeNumbers.map(Number) : [Number(child.episodeNumber)])
+    .filter(Boolean));
+  const readyNumbers = new Set(group.children
+    .filter((child) => ["ready", "seeding"].includes(child.phase))
+    .flatMap((child) => child.episodeNumbers?.length ? child.episodeNumbers.map(Number) : [Number(child.episodeNumber)])
+    .filter(Boolean));
+  const completedChildren = downloaded.filter((episode) => !childNumbers.has(Number(episode.episodeNumber))).map((episode) => ({
+    id: `series:file:${episode.id}`,
+    type: "completed-episode",
+    title: episode.episodeFile?.relativePath || episode.title || `Episode ${episode.episodeNumber}`,
+    displayTitle: `S${String(group.seasonNumber).padStart(2, "0")}E${String(episode.episodeNumber).padStart(2, "0")} · ${episode.title || "Episode"}`,
+    mediaType: "series",
+    source: "Sonarr",
+    seriesId: group.seriesId,
+    seasonNumber: group.seasonNumber,
+    episodeNumber: Number(episode.episodeNumber),
+    episodeFileId: Number(episode.episodeFileId || episode.episodeFile?.id || 0),
+    phase: "ready",
+    status: "Downloaded",
+    progress: 100,
+    speed: 0,
+    eta: 0,
+    size: Number(episode.episodeFile?.size || 0),
+    controllable: false,
+    deletable: Boolean(episode.episodeFileId || episode.episodeFile?.id)
+  }));
+  const children = collapseEpisodeTransfers([...completedChildren, ...group.children])
+    .sort((a, b) => Number(a.episodeNumber || 0) - Number(b.episodeNumber || 0));
+  const completedNumbers = new Set([...downloadedNumbers, ...readyNumbers]);
+  const coveredNumbers = new Set([...completedNumbers, ...activeNumbers]);
+  const totalCount = seasonEpisodes.length;
+  const downloadedCount = completedNumbers.size;
+  const activeCount = [...activeNumbers].filter((number) => !completedNumbers.has(number)).length;
+  const missingCount = Math.max(0, totalCount - coveredNumbers.size);
+  const episodeProgress = new Map([...completedNumbers].map((number) => [number, 100]));
+  for (const child of group.children) {
+    const progress = ["ready", "seeding"].includes(child.phase) ? 100 : Number(child.progress || 0);
+    const numbers = child.episodeNumbers?.length ? child.episodeNumbers : [child.episodeNumber];
+    for (const number of numbers.map(Number).filter(Boolean)) {
+      episodeProgress.set(number, Math.max(episodeProgress.get(number) || 0, progress));
+    }
+  }
+  const progress = totalCount > 0
+    ? seasonEpisodes.reduce((sum, episode) => sum + (episodeProgress.get(Number(episode.episodeNumber)) || 0), 0) / totalCount
+    : 0;
+  const etaIsLowerBound = missingCount > 0 || group.children.some((child) => (
+    !["ready", "seeding"].includes(child.phase)
+    && Number(child.progress || 0) < 100
+    && !(Number(child.eta || 0) > 0 && Number(child.eta) < 8640000)
+  ));
+
+  return {
+    ...group,
+    children,
+    itemCount: totalCount,
+    totalCount,
+    downloadedCount,
+    activeCount,
+    missingCount,
+    progress: Math.round(progress * 10) / 10,
+    etaIsLowerBound,
+    status: `${downloadedCount} downloaded · ${activeCount} active · ${missingCount} missing`
+  };
+}
+
+export function collapseEpisodeTransfers(children = []) {
+  const grouped = new Map();
+  const standalone = [];
+  for (const child of children) {
+    const episodeNumber = Number(child.episodeNumber || 0);
+    if (!episodeNumber || child.type === "completed-episode") {
+      standalone.push(child);
+      continue;
+    }
+    if (!grouped.has(episodeNumber)) grouped.set(episodeNumber, []);
+    grouped.get(episodeNumber).push(child);
+  }
+
+  const episodes = [...grouped.values()].map((transfers) => {
+    if (transfers.length === 1) return transfers[0];
+    const normalizedTransfers = transfers.map((item) => ["ready", "seeding"].includes(item.phase)
+      ? { ...item, progress: 100 }
+      : item);
+    const phase = normalizedTransfers.some((item) => item.phase === "attention")
+      ? "attention"
+      : normalizedTransfers.some((item) => item.phase === "downloading")
+        ? "downloading"
+        : normalizedTransfers.some((item) => item.phase === "importing") ? "importing" : normalizedTransfers[0].phase;
+    const hashes = [...new Set(normalizedTransfers.map((item) => item.hash).filter(Boolean))];
+    const finiteEtas = normalizedTransfers.map((item) => Number(item.eta || 0)).filter((eta) => eta > 0 && eta < 8640000);
+    return {
+      ...normalizedTransfers[0],
+      id: `episode:${normalizedTransfers[0].seriesId}:${normalizedTransfers[0].seasonNumber}:${normalizedTransfers[0].episodeNumber}`,
+      type: "episode-transfers",
+      phase,
+      status: `${normalizedTransfers.length} transfers`,
+      progress: Math.max(...normalizedTransfers.map((item) => Number(item.progress || 0))),
+      size: normalizedTransfers.reduce((sum, item) => sum + Number(item.size || 0), 0),
+      speed: normalizedTransfers.reduce((sum, item) => sum + Number(item.speed || 0), 0),
+      eta: finiteEtas.length ? Math.min(...finiteEtas) : 0,
+      controllable: hashes.length > 0,
+      hashes,
+      transfers: normalizedTransfers
+    };
+  });
+  return [...episodes, ...standalone];
+}
+
+export function filterEmptySeasonActivity(items = []) {
+  return items.filter((item) => item.type !== "season" || item.children?.length > 0);
+}
+
+export function enrichDownloadWithHistory(download, historyItems = []) {
+  const hash = String(download.hash || "").toLowerCase();
+  const history = historyItems instanceof Map
+    ? historyItems.get(hash)
+    : historyItems.find((item) => item.downloadId && item.downloadId.toLowerCase() === hash && item.seriesId);
+  if (!history) return download;
+  return {
+    ...download,
+    mediaType: history.mediaType,
+    source: history.source,
+    seriesId: history.seriesId,
+    seriesTitle: history.seriesTitle,
+    seasonNumber: history.seasonNumber,
+    episodeNumber: history.episodeNumber,
+    episodeId: history.episodeId,
+    displayTitle: history.displayTitle
+  };
 }
 
 export function chooseQualityProfile(profiles, preferredName) {

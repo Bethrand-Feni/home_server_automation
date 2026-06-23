@@ -346,10 +346,35 @@ function renderSeriesSeasons(container, details, retry) {
 
     const seasonButton = disclosure.querySelector(".season-download");
     const seasonFeedback = disclosure.querySelector(".season-feedback");
+    const seasonLabels = {
+      downloaded: "Downloaded",
+      downloading: "Downloading",
+      needs_attention: "Needs attention",
+      unavailable: "Unavailable"
+    };
+    const seasonIdleLabel = season.availability === "available"
+      ? (season.downloadedCount > 0 || season.activeCount > 0 ? "Download missing" : "Download season")
+      : seasonLabels[season.availability] || "Download season";
+    seasonButton.textContent = seasonIdleLabel;
+    if (season.availability !== "available") {
+      seasonButton.disabled = true;
+    }
     seasonButton.addEventListener("click", async (event) => {
       event.preventDefault();
       event.stopPropagation();
-      await searchSeriesScope({ seriesId: details.id, seasonNumber: season.seasonNumber }, seasonButton, "Download season", seasonFeedback);
+      const outcome = await searchSeriesScope(
+        { seriesId: details.id, seasonNumber: season.seasonNumber },
+        seasonButton,
+        seasonIdleLabel,
+        seasonFeedback
+      );
+      if (outcome && ["started", "searching", "downloading"].includes(outcome.status)) {
+        for (const row of disclosure.querySelectorAll('.episode-row[data-availability="available"]')) {
+          row.dataset.availability = "searching";
+          row.querySelector(".episode-copy span").textContent = "Searching";
+          row.querySelectorAll("button").forEach((childButton) => { childButton.disabled = true; });
+        }
+      }
     });
 
     const episodeList = disclosure.querySelector(".episode-list");
@@ -364,6 +389,8 @@ function renderSeriesSeasons(container, details, retry) {
 function createEpisodeRow(seriesId, seasonNumber, episode) {
   const row = document.createElement("div");
   row.className = "episode-row";
+  row.dataset.episodeNumber = episode.episodeNumber;
+  row.dataset.availability = episode.availability;
   row.innerHTML = `
     <div class="episode-copy">
       <strong></strong>
@@ -376,35 +403,58 @@ function createEpisodeRow(seriesId, seasonNumber, episode) {
     <div class="release-list hidden"></div>
   `;
   row.querySelector(".episode-copy strong").textContent = `E${String(episode.episodeNumber).padStart(2, "0")} · ${episode.title}`;
-  row.querySelector(".episode-copy span").textContent = episode.hasFile ? "Downloaded" : episode.monitored ? "Monitored" : "Not monitored";
+  const availabilityLabels = {
+    downloaded: "Downloaded",
+    downloading: "Downloading",
+    searching: "Searching",
+    needs_attention: "Needs attention",
+    available: "Available",
+    unavailable: episode.monitored ? "Not aired" : "Not monitored"
+  };
+  row.querySelector(".episode-copy span").textContent = availabilityLabels[episode.availability] || "Available";
 
   const downloadButton = row.querySelector(".episode-download");
-  downloadButton.textContent = episode.hasFile ? "✓" : "↓";
-  if (episode.hasFile) {
-    downloadButton.title = "Downloaded";
-    downloadButton.setAttribute("aria-label", "Downloaded");
-  }
-  downloadButton.disabled = episode.hasFile;
-  if (!episode.hasFile) {
-    downloadButton.addEventListener("click", () => searchSeriesScope({ seriesId, episodeId: episode.id }, downloadButton, "↓"));
+  downloadButton.textContent = episode.availability === "downloaded" ? "✓" : episode.availability === "needs_attention" ? "!" : "↓";
+  downloadButton.title = availabilityLabels[episode.availability] || "Download automatically";
+  downloadButton.setAttribute("aria-label", downloadButton.title);
+  downloadButton.disabled = episode.availability !== "available";
+  if (episode.availability === "available") {
+    downloadButton.addEventListener("click", () => searchSeriesScope(
+      { seriesId, episodeId: episode.id },
+      downloadButton,
+      "↓",
+      null,
+      row.querySelector(".episode-copy span")
+    ));
   }
 
   const optionsButton = row.querySelector(".episode-options");
-  optionsButton.disabled = episode.hasFile;
+  optionsButton.disabled = episode.availability !== "available";
   optionsButton.addEventListener("click", () => loadEpisodeReleases(episode.id, row, optionsButton));
   return row;
 }
 
-async function searchSeriesScope(selection, button, idleLabel, feedback) {
+async function searchSeriesScope(selection, button, idleLabel, feedback, statusElement) {
   setBusy(button, true);
+  let outcome;
   try {
     const data = await request("/api/series/search", { method: "POST", body: selection });
+    outcome = data;
     toast(data.message);
     if (feedback) {
       feedback.textContent = data.message;
       feedback.classList.remove("hidden", "warning");
       feedback.classList.toggle("warning", data.status === "partial");
     }
+    if (statusElement) statusElement.textContent = {
+      started: "Downloading",
+      searching: "Searching",
+      downloading: "Downloading",
+      downloaded: "Downloaded",
+      needs_attention: "Needs attention",
+      unavailable: "Unavailable",
+      not_found: "Available"
+    }[data.status] || "Available";
   } catch (error) {
     toast(error.message);
     if (feedback) {
@@ -414,7 +464,19 @@ async function searchSeriesScope(selection, button, idleLabel, feedback) {
     }
   } finally {
     setBusy(button, false, idleLabel);
+    if (outcome && ["started", "searching", "downloading", "downloaded", "needs_attention", "unavailable"].includes(outcome.status)) {
+      button.disabled = true;
+      if (!selection.episodeId) button.textContent = {
+        started: "Downloading",
+        searching: "Searching",
+        downloading: "Downloading",
+        downloaded: "Downloaded",
+        needs_attention: "Needs attention",
+        unavailable: "Unavailable"
+      }[outcome.status];
+    }
   }
+  return outcome;
 }
 
 async function loadEpisodeReleases(episodeId, row, button) {
@@ -515,7 +577,10 @@ async function grabSelectedRelease(selectionId, button, grabPath) {
   setBusy(button, true);
   try {
     const data = await request(grabPath, { method: "POST", body: { selectionId } });
-    setBusy(button, false, "Sent");
+    const finalLabel = ["downloading", "searching"].includes(data.status)
+      ? "Already downloading"
+      : data.status === "downloaded" ? "Downloaded" : data.status === "needs_attention" ? "Needs attention" : "Sent";
+    setBusy(button, false, finalLabel);
     button.disabled = true;
     toast(data.message);
     await loadDownloads({ quiet: true });
@@ -711,14 +776,14 @@ function renderSeasonActivity(activity, wasOpen) {
     <div class="season-activity-children"></div>
   `;
   group.querySelector(".item-title").textContent = activity.title;
-  group.querySelector(".activity-source").textContent = `${activity.itemCount} episodes · ${activity.children.length} torrent${activity.children.length === 1 ? "" : "s"}`;
+  group.querySelector(".activity-source").textContent = `${activity.downloadedCount || 0} downloaded · ${activity.activeCount || 0} active · ${activity.missingCount || 0} missing`;
   group.querySelector(".phase-label").textContent = formatPhase(activity.phase);
   group.querySelector(".progress-fill").style.width = `${Math.max(0, Math.min(100, activity.progress || 0))}%`;
-  group.querySelector(".percent").textContent = `${activity.progress || 0}%`;
+  group.querySelector(".percent").textContent = `${activity.progress || 0}% season`;
   group.querySelector(".state").textContent = activity.status;
   group.querySelector(".speed").textContent = `${formatBytes(activity.speed)}/s`;
   group.querySelector(".speed").classList.toggle("hidden", !activity.speed);
-  group.querySelector(".eta").textContent = formatEta(activity.eta);
+  group.querySelector(".eta").textContent = activity.eta ? `${formatEta(activity.eta)}${activity.etaIsLowerBound ? "+" : ""}` : "ETA pending";
   group.querySelector(".eta").classList.toggle("hidden", !activity.eta);
   if (activity.controllable) renderActivityControls(group.querySelector(".activity-controls"), activity);
 
@@ -728,12 +793,14 @@ function renderSeasonActivity(activity, wasOpen) {
 }
 
 function createActivityChild(activity) {
+  if (activity.type === "episode-transfers" && activity.transfers?.length > 1) {
+    return createEpisodeTransferGroup(activity);
+  }
   const child = document.createElement("div");
   child.className = `activity-child phase-${activity.phase || "unknown"}`;
   child.innerHTML = `
     <div class="activity-child-copy">
       <strong></strong>
-      <span></span>
     </div>
     <div class="progress-track"><div class="progress-fill"></div></div>
     <div class="meta">
@@ -746,14 +813,84 @@ function createActivityChild(activity) {
   child.querySelector("strong").textContent = activity.itemCount > 1
     ? `Season pack · ${activity.itemCount} episodes`
     : activity.displayTitle || activity.title;
-  child.querySelector(".activity-child-copy span").textContent = activity.title;
   child.querySelector(".progress-fill").style.width = `${Math.max(0, Math.min(100, activity.progress || 0))}%`;
   child.querySelector(".percent").textContent = `${activity.progress || 0}%`;
   child.querySelector(".state").textContent = activity.status || activity.phase;
   child.querySelector(".speed").textContent = `${formatBytes(activity.speed)}/s`;
   child.querySelector(".speed").classList.toggle("hidden", !activity.speed);
   if (activity.controllable && activity.hash) renderActivityControls(child.querySelector(".activity-controls"), activity);
+  if (activity.deletable && activity.episodeFileId) renderCompletedEpisodeControl(child.querySelector(".activity-controls"), activity);
   return child;
+}
+
+function createEpisodeTransferGroup(activity) {
+  const group = document.createElement("details");
+  group.className = `activity-child episode-transfer-group phase-${activity.phase || "unknown"}`;
+  group.innerHTML = `
+    <summary>
+      <span class="activity-disclosure" aria-hidden="true">›</span>
+      <strong></strong>
+      <span class="pill transfer-count"></span>
+      <span class="pill percent"></span>
+      <span class="activity-controls hidden"></span>
+    </summary>
+    <div class="episode-transfer-list"></div>
+  `;
+  group.querySelector("strong").textContent = activity.displayTitle || activity.title;
+  group.querySelector(".transfer-count").textContent = `${activity.transfers.length} transfers`;
+  group.querySelector(".percent").textContent = `${activity.progress || 0}%`;
+  if (activity.controllable && activity.hashes?.length) renderActivityControls(group.querySelector(".activity-controls"), activity);
+
+  const list = group.querySelector(".episode-transfer-list");
+  activity.transfers.forEach((transfer, index) => {
+    const row = document.createElement("div");
+    row.className = `episode-transfer phase-${transfer.phase || "unknown"}`;
+    row.innerHTML = `
+      <strong></strong>
+      <div class="progress-track"><div class="progress-fill"></div></div>
+      <div class="meta">
+        <span class="pill percent"></span>
+        <span class="pill state"></span>
+        <span class="pill speed"></span>
+      </div>
+      <div class="activity-controls hidden"></div>
+    `;
+    row.querySelector("strong").textContent = `Transfer ${index + 1}`;
+    row.querySelector(".progress-fill").style.width = `${Math.max(0, Math.min(100, transfer.progress || 0))}%`;
+    row.querySelector(".percent").textContent = `${transfer.progress || 0}%`;
+    row.querySelector(".state").textContent = transfer.status || transfer.phase;
+    row.querySelector(".speed").textContent = `${formatBytes(transfer.speed)}/s`;
+    row.querySelector(".speed").classList.toggle("hidden", !transfer.speed);
+    if (transfer.controllable && transfer.hash) renderActivityControls(row.querySelector(".activity-controls"), transfer);
+    list.append(row);
+  });
+  return group;
+}
+
+function renderCompletedEpisodeControl(container, activity) {
+  const remove = document.createElement("button");
+  remove.className = "activity-control activity-remove icon-action";
+  remove.type = "button";
+  remove.textContent = "×";
+  remove.title = "Delete completed episode";
+  remove.setAttribute("aria-label", remove.title);
+  remove.addEventListener("click", async () => {
+    if (!window.confirm(`Delete ${activity.displayTitle || activity.title} from the Plex library?`)) return;
+    remove.disabled = true;
+    try {
+      const data = await request("/api/series/episode-file/delete", {
+        method: "POST",
+        body: { episodeFileId: activity.episodeFileId }
+      });
+      toast(data.message);
+      await loadDownloads({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+      remove.disabled = false;
+    }
+  });
+  container.append(remove);
+  container.classList.remove("hidden");
 }
 
 function renderActivityControls(container, activity) {

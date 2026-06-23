@@ -138,6 +138,20 @@ http://sonarr:8989
 - Use the Radarr and Sonarr API keys.
 - Sync indexers to both apps.
 
+### FlareSolverr For Cloudflare Indexers
+
+The Compose stack includes the official pinned FlareSolverr container. It is available only inside the Docker network at `http://flaresolverr:8191`; port `8191` is not exposed to the LAN.
+
+In Prowlarr:
+
+1. Open `Settings -> Indexer Proxies` and add a FlareSolverr proxy.
+2. Set the host to `http://flaresolverr:8191`.
+3. Add a tag such as `cloudflare` to the proxy.
+4. Add the same tag only to indexers that fail with Cloudflare protection.
+5. Test the proxy, then test each tagged indexer.
+
+FlareSolverr addresses supported Cloudflare/DDoS-GUARD challenges. It does not fix indexer `429 TooManyRequests` limits, dead domains, ISP blocks, missing categories, or torrents with no seeders. Chromium is launched for challenged requests, so avoid assigning the proxy to indexers that already work normally.
+
 ## PWA Login
 
 Open:
@@ -208,7 +222,13 @@ The size caps are expressed in Radarr/Sonarr's quality-definition units, which a
 
 Series more than five years old display an **Older series** availability tag. This is guidance, not a rejection rule: older public torrents often have fewer live seeders, incomplete season coverage, and slower searches. Use per-episode **Choose release** for these titles rather than lowering the global seeder floor.
 
-Season downloads use two stages. Plex Flow first runs Sonarr's broad `SeasonSearch`, waits for its result, then reconciles every monitored aired episode against existing files and the live queue. Any uncovered episodes receive a targeted `EpisodeSearch`, avoiding season-query result truncation. The season panel keeps a persistent coverage summary and names any episodes still unavailable.
+Season downloads use Sonarr's native `SeasonSearch`. Sonarr decides whether an accepted season pack or individual episode releases best cover the monitored, missing episodes, then keeps responsibility for importing and naming them. Activity groups the resulting transfers by season and adds Sonarr's file inventory, so downloaded, active, and missing episode counts remain distinct. Expand a season to see completed files alongside active torrents; completed episodes can be deleted individually through Sonarr.
+
+After a native season search completes, Plex Flow waits 10 seconds for Sonarr's queue and grab history to settle. It then searches only monitored, aired episodes that still have no file, queue row, or recent grab. Fallback `EpisodeSearch` commands run in batches of two, with a three-second pause between batches, reducing broad-search omissions without flooding Prowlarr. The season request returns immediately while this work continues in the background.
+
+Series controls are queue-aware. Downloaded, queued, recently grabbed, unaired, unmonitored, and attention-state episodes are disabled in the season browser. Partially covered seasons use **Download missing**; fully queued or downloaded seasons cannot be requested again. The API repeats these checks immediately before automatic searches and exact-release grabs, and applies a per-season or per-episode request lock so stale tabs and simultaneous users cannot create duplicate searches.
+
+Season Activity progress is episode-based: downloaded or imported episodes count as 100%, active episodes use their transfer percentage, and queued or missing episodes count as 0%. Duplicate torrent hashes for one episode are consolidated into one expandable row and contribute only their highest progress once. Parent ETA is marked with `+` when queued or missing work means the displayed time is only a lower bound.
 
 ## API Routes
 
@@ -227,6 +247,7 @@ Season downloads use two stages. Plex Flow first runs Sonarr's broad `SeasonSear
 - `GET /api/setup/status`
 - `GET /api/activity`
 - `POST /api/activity/control` pauses, resumes, or removes a live qBittorrent transfer. Removal also clears the matching Radarr/Sonarr queue item and downloaded files.
+- `POST /api/series/episode-file/delete` deletes one completed episode through Sonarr so its library state stays synchronized.
 - `GET /api/downloads`
 - `GET /api/health`
 

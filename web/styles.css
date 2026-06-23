@@ -736,8 +736,7 @@ input:focus {
   gap: 3px;
 }
 
-.season-activity-copy .activity-source,
-.activity-child-copy span {
+.season-activity-copy .activity-source {
   overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 0.76rem;
@@ -769,6 +768,38 @@ input:focus {
 }
 
 .activity-child + .activity-child {
+  border-top: 1px solid var(--line);
+}
+
+.episode-transfer-group > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.episode-transfer-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.episode-transfer-group[open] > summary .activity-disclosure {
+  transform: rotate(90deg);
+}
+
+.episode-transfer-list {
+  margin-top: 10px;
+  padding-left: 24px;
+  display: grid;
+}
+
+.episode-transfer {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.5fr) minmax(110px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
   border-top: 1px solid var(--line);
 }
 
@@ -950,6 +981,30 @@ input:focus {
 
   .activity-child > .progress-track,
   .activity-child > .meta {
+    grid-column: 1 / -1;
+  }
+
+  .episode-transfer-group > summary {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+
+  .episode-transfer-group > summary .transfer-count,
+  .episode-transfer-group > summary .percent,
+  .episode-transfer-group > summary .activity-controls {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+
+  .episode-transfer-list {
+    padding-left: 18px;
+  }
+
+  .episode-transfer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .episode-transfer > .progress-track,
+  .episode-transfer > .meta {
     grid-column: 1 / -1;
   }
 

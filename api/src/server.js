@@ -1,6 +1,6 @@
 import http from "node:http";
 import crypto from "node:crypto";
-import { booleanFromValue, calculateProgress, chooseQualityProfile, findUncoveredEpisodes, groupQueueItems, groupSeasonActivity, groupSeriesSeasons, historyPhase, isMagnetUrl, isTorrentHash, limitTitleResults, matchesServarrRecord, normalizeMovie, normalizeRelease, normalizeSeries, parseUrl, pollForEpisodes, rankAndLimitReleases, stableId } from "./media.js";
+import { booleanFromValue, calculateProgress, chooseQualityProfile, enrichDownloadWithHistory, filterEmptySeasonActivity, findUncoveredAiredEpisodes, groupQueueItems, groupSeasonActivity, groupSeriesSeasons, historyPhase, isMagnetUrl, isTorrentHash, limitTitleResults, matchesServarrRecord, mergeSeasonEpisodeActivity, normalizeMovie, normalizeRelease, normalizeSeries, parseUrl, pollForEpisodes, rankAndLimitReleases, stableId } from "./media.js";
 
 const config = {
   port: numberFromEnv("PORT", 3000),
@@ -30,8 +30,17 @@ const config = {
 
 const releaseSelections = new Map();
 const requestCache = new Map();
+const downloadHistoryIndex = new Map();
 const loginAttempts = new Map();
+const seriesSearchLocks = new Map();
+const seasonSearchJobs = new Map();
 let qbitCookie = "";
+let downloadHistoryRefreshedAt = 0;
+let downloadHistoryRefreshPromise = null;
+
+const DOWNLOAD_HISTORY_REFRESH_MS = 1000 * 60;
+const DOWNLOAD_HISTORY_RETENTION_MS = 1000 * 60 * 60 * 24 * 30;
+const DOWNLOAD_HISTORY_MAX_ENTRIES = 1000;
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -157,6 +166,16 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const result = await controlDownload(body.hashes || body.hash, body.action);
       return sendJson(res, 200, result);
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/series/episode-file/delete") {
+      const body = await readJson(req);
+      const episodeFileId = Number(body.episodeFileId);
+      if (!Number.isInteger(episodeFileId) || episodeFileId <= 0) {
+        return sendJson(res, 400, { error: "episodeFileId is required" });
+      }
+      await deleteEpisodeFile(episodeFileId);
+      return sendJson(res, 200, { ok: true, message: "Completed episode deleted from the Plex library." });
     }
 
     if (req.method === "POST" && url.pathname === "/api/setup/release-rules") {
@@ -328,13 +347,23 @@ async function prepareSeries(item) {
   const episodes = await pollForEpisodes(() => servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/episode", {
     query: { seriesId: series.id, includeEpisodeFile: "true" }
   }));
+  const [queue, history] = await Promise.all([
+    getSonarrQueue(),
+    servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/history", {
+      query: { page: "1", pageSize: "100", sortKey: "date", sortDirection: "descending", includeEpisode: "true" }
+    })
+  ]);
+  const recentGrabbedEpisodeIds = [
+    ...recentEpisodeGrabs(Array.isArray(history) ? history : history.records || []),
+    ...activeSeasonJobEpisodeIds(series.id)
+  ];
 
   return {
     id: series.id,
     tvdbId: series.tvdbId,
     title: series.title,
     syncing: episodes.length === 0,
-    seasons: groupSeriesSeasons(series, episodes)
+    seasons: groupSeriesSeasons(series, episodes, queue, recentGrabbedEpisodeIds)
   };
 }
 
@@ -374,122 +403,175 @@ async function searchSeriesSelection(body) {
   await ensureSeriesQualityProfile(seriesId);
 
   if (body.episodeId) {
-    const command = await runFirstSuccessfulCommand(config.sonarrUrl, config.sonarrApiKey, [
-      { name: "EpisodeSearch", episodeIds: [Number(body.episodeId)] }
-    ]);
-    return completeSearchRequest(config.sonarrUrl, config.sonarrApiKey, command, { episodeId: Number(body.episodeId) }, "series", "Episode");
+    const episodeId = Number(body.episodeId);
+    const state = await getSeriesRequestState(seriesId);
+    const episode = state.episodes.find((item) => Number(item.id) === episodeId);
+    if (!episode) throw publicError(404, "Episode was not found in Sonarr");
+    if (episode.hasFile) return duplicateSeriesResult("downloaded", "Episode is already downloaded.");
+    if (!episode.monitored) return duplicateSeriesResult("unavailable", "Episode is not monitored in Sonarr.");
+    if (episode.airDateUtc && new Date(episode.airDateUtc).getTime() > Date.now()) return duplicateSeriesResult("unavailable", "Episode has not aired yet.");
+    if (isEpisodeInActiveSeasonJob(seriesId, episodeId)) return duplicateSeriesResult("searching", "This episode is already covered by the running season search.");
+    const queued = state.queue.find((record) => Number(record.episodeId || record.episode?.id) === episodeId);
+    if (queued) return duplicateSeriesResult(queueNeedsAttention(queued) ? "needs_attention" : "downloading", queueNeedsAttention(queued) ? "Episode download needs attention in Activity." : "Episode is already downloading.");
+    if (state.recentGrabbedEpisodeIds.includes(episodeId)) return duplicateSeriesResult("searching", "Episode was just sent to Sonarr and is waiting to appear in Activity.");
+    return withSeriesSearchLock(`episode:${episodeId}`, async () => {
+      const command = await runFirstSuccessfulCommand(config.sonarrUrl, config.sonarrApiKey, [
+        { name: "EpisodeSearch", episodeIds: [episodeId] }
+      ]);
+      return completeSearchRequest(config.sonarrUrl, config.sonarrApiKey, command, { episodeId }, "series", "Episode");
+    });
   }
 
   if (body.seasonNumber === undefined || body.seasonNumber === null) {
     throw publicError(400, "seasonNumber or episodeId is required");
   }
   const seasonNumber = Number(body.seasonNumber);
-  return searchSeasonWithReconciliation(seriesId, seasonNumber);
-}
-
-async function searchSeasonWithReconciliation(seriesId, seasonNumber) {
-  const command = await runFirstSuccessfulCommand(config.sonarrUrl, config.sonarrApiKey, [
-    { name: "SeasonSearch", seriesId, seasonNumber }
-  ]);
-  const commandState = await waitForCommandCompletion(config.sonarrUrl, config.sonarrApiKey, command?.id);
-  if (commandState === "running") {
-    continueSeasonReconciliation(command?.id, seriesId, seasonNumber).catch((error) => {
-      console.error(`Season ${seasonNumber} reconciliation failed`, error);
-    });
-    return {
-      ok: true,
-      type: "series",
-      status: "reconciling",
-      message: `Season ${seasonNumber} search is still running. Missing episodes will be checked automatically.`
-    };
+  const existingJob = activeSeasonSearchJob(seriesId, seasonNumber);
+  if (existingJob) return duplicateSeriesResult("searching", "Season search and missing-episode checks are already running.");
+  const state = await getSeriesRequestState(seriesId);
+  const airedMissing = state.episodes.filter((episode) => Number(episode.seasonNumber) === seasonNumber)
+    .filter((episode) => episode.monitored && !episode.hasFile)
+    .filter((episode) => !episode.airDateUtc || new Date(episode.airDateUtc).getTime() <= Date.now());
+  if (!airedMissing.length) return duplicateSeriesResult("downloaded", "Season is already downloaded.");
+  const missingIds = new Set(airedMissing.map((episode) => Number(episode.id)));
+  const queuedIds = new Set(state.queue.map((record) => Number(record.episodeId || record.episode?.id)).filter(Boolean));
+  const coveredIds = new Set([...queuedIds, ...state.recentGrabbedEpisodeIds]);
+  const uncovered = airedMissing.filter((episode) => !coveredIds.has(Number(episode.id)));
+  if (!uncovered.length) {
+    const attention = state.queue.some((record) => missingIds.has(Number(record.episodeId || record.episode?.id)) && queueNeedsAttention(record));
+    return duplicateSeriesResult(attention ? "needs_attention" : "downloading", attention ? "Season download needs attention in Activity." : "All missing episodes in this season are already downloading.");
   }
-  return reconcileSeasonEpisodes(seriesId, seasonNumber);
+  startSeasonSearchJob(seriesId, seasonNumber, uncovered.map((episode) => Number(episode.id)));
+  return duplicateSeriesResult("searching", "Season search started. Missing episodes will be checked automatically in the background.");
 }
 
-async function continueSeasonReconciliation(commandId, seriesId, seasonNumber) {
-  await waitForCommandCompletion(config.sonarrUrl, config.sonarrApiKey, commandId, 60);
-  await reconcileSeasonEpisodes(seriesId, seasonNumber, false);
+function startSeasonSearchJob(seriesId, seasonNumber, episodeIds) {
+  const key = seasonJobKey(seriesId, seasonNumber);
+  const job = { key, seriesId, seasonNumber, episodeIds, status: "running", startedAt: Date.now() };
+  seasonSearchJobs.set(key, job);
+  runSeasonSearchJob(job).catch((error) => {
+    job.status = "failed";
+    job.message = error.publicMessage || error.message;
+    console.error(`Season fallback failed for ${key}:`, error);
+  }).finally(() => {
+    setTimeout(() => {
+      if (seasonSearchJobs.get(key) === job) seasonSearchJobs.delete(key);
+    }, 1000 * 60 * 5);
+  });
 }
 
-async function reconcileSeasonEpisodes(seriesId, seasonNumber, waitForTargetedSearch = true) {
-  await delay(1500);
-  const firstPass = await getSeasonCoverage(seriesId, seasonNumber);
-  if (!firstPass.uncovered.length) {
-    return {
-      ok: true,
-      type: "series",
-      status: "started",
-      coveredCount: firstPass.total,
-      missingEpisodeNumbers: [],
-      message: `Season ${seasonNumber} covered: all ${firstPass.total} aired episodes are downloaded or queued.`
-    };
+async function runSeasonSearchJob(job) {
+  const seasonCommand = await runFirstSuccessfulCommand(config.sonarrUrl, config.sonarrApiKey, [
+    { name: "SeasonSearch", seriesId: job.seriesId, seasonNumber: job.seasonNumber }
+  ]);
+  try {
+    await waitForCommandTerminal(seasonCommand?.id, 90);
+  } catch (error) {
+    console.warn(`Could not poll native season search ${job.key}: ${error.publicMessage || error.message}`);
+  }
+  await delay(10000);
+
+  let state = await getSeriesRequestState(job.seriesId);
+  let uncovered = findUncoveredAiredEpisodes(state.episodes, state.queue, state.recentGrabbedEpisodeIds, job.seasonNumber);
+  job.episodeIds = uncovered.map((episode) => Number(episode.id));
+
+  for (let index = 0; index < uncovered.length; index += 2) {
+    state = await getSeriesRequestState(job.seriesId);
+    const stillUncovered = new Set(findUncoveredAiredEpisodes(
+      state.episodes,
+      state.queue,
+      state.recentGrabbedEpisodeIds,
+      job.seasonNumber
+    ).map((episode) => Number(episode.id)));
+    const batch = uncovered.slice(index, index + 2).filter((episode) => stillUncovered.has(Number(episode.id)));
+    const commands = await Promise.allSettled(batch.map((episode) => runFirstSuccessfulCommand(
+      config.sonarrUrl,
+      config.sonarrApiKey,
+      [{ name: "EpisodeSearch", episodeIds: [Number(episode.id)] }]
+    )));
+    await Promise.allSettled(commands.filter((result) => result.status === "fulfilled")
+      .map((result) => waitForCommandTerminal(result.value?.id, 60)));
+    if (index + 2 < uncovered.length) await delay(3000);
   }
 
-  const missingEpisodeNumbers = firstPass.uncovered.map((episode) => episode.episodeNumber);
-  const targeted = await runFirstSuccessfulCommand(config.sonarrUrl, config.sonarrApiKey, [
-    { name: "EpisodeSearch", episodeIds: firstPass.uncovered.map((episode) => episode.id) }
-  ]);
-  if (!waitForTargetedSearch) return { ok: true, status: "reconciling" };
-
-  const targetedState = await waitForCommandCompletion(config.sonarrUrl, config.sonarrApiKey, targeted?.id);
-  if (targetedState === "running") {
-    return {
-      ok: true,
-      type: "series",
-      status: "reconciling",
-      coveredCount: firstPass.total - firstPass.uncovered.length,
-      missingEpisodeNumbers,
-      message: `Targeted searches are still running for ${formatEpisodeNumbers(missingEpisodeNumbers)}.`
-    };
-  }
-
-  await delay(1500);
-  const finalPass = await getSeasonCoverage(seriesId, seasonNumber);
-  const finalMissing = finalPass.uncovered.map((episode) => episode.episodeNumber);
-  const coveredCount = finalPass.total - finalMissing.length;
-  return {
-    ok: finalMissing.length === 0,
-    type: "series",
-    status: finalMissing.length ? "partial" : "started",
-    coveredCount,
-    missingEpisodeNumbers: finalMissing,
-    message: finalMissing.length
-      ? `Season ${seasonNumber}: ${coveredCount} of ${finalPass.total} aired episodes covered. Not found: ${formatEpisodeNumbers(finalMissing)}.`
-      : `Season ${seasonNumber} covered: all ${finalPass.total} aired episodes are downloaded or queued.`
-  };
+  job.status = "complete";
+  job.episodeIds = [];
 }
 
-async function getSeasonCoverage(seriesId, seasonNumber) {
-  const [episodes, queue] = await Promise.all([
-    servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/episode", {
-      query: { seriesId, includeEpisodeFile: "true" }
-    }),
-    servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/queue", {
-      query: { page: "1", pageSize: "250", includeSeries: "true", includeEpisode: "true" }
-    })
-  ]);
-  const records = Array.isArray(queue) ? queue : queue.records || [];
-  const aired = episodes.filter((episode) => Number(episode.seasonNumber) === Number(seasonNumber))
-    .filter((episode) => episode.monitored && episode.airDateUtc && new Date(episode.airDateUtc).getTime() <= Date.now());
-  return {
-    total: aired.length,
-    uncovered: findUncoveredEpisodes(episodes, records, seasonNumber)
-  };
-}
-
-async function waitForCommandCompletion(baseUrl, apiKey, commandId, attempts = 25) {
+async function waitForCommandTerminal(commandId, maxSeconds) {
   if (!commandId) return "unknown";
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const command = await servarrRequest(baseUrl, apiKey, `/api/v3/command/${commandId}`);
+  for (let attempt = 0; attempt < maxSeconds; attempt += 1) {
+    const command = await servarrRequest(config.sonarrUrl, config.sonarrApiKey, `/api/v3/command/${commandId}`);
     const status = String(command.status || command.state || "").toLowerCase();
     if (["completed", "failed", "aborted", "cancelled"].includes(status)) return status;
     await delay(1000);
   }
-  return "running";
+  return "timeout";
 }
 
-function formatEpisodeNumbers(numbers) {
-  return numbers.map((number) => `E${String(number).padStart(2, "0")}`).join(", ");
+function seasonJobKey(seriesId, seasonNumber) {
+  return `${seriesId}:${seasonNumber}`;
+}
+
+function activeSeasonSearchJob(seriesId, seasonNumber) {
+  const job = seasonSearchJobs.get(seasonJobKey(seriesId, seasonNumber));
+  return job?.status === "running" ? job : null;
+}
+
+function activeSeasonJobEpisodeIds(seriesId) {
+  return [...seasonSearchJobs.values()]
+    .filter((job) => job.status === "running" && Number(job.seriesId) === Number(seriesId))
+    .flatMap((job) => job.episodeIds);
+}
+
+function isEpisodeInActiveSeasonJob(seriesId, episodeId) {
+  return activeSeasonJobEpisodeIds(seriesId).includes(Number(episodeId));
+}
+
+async function getSeriesRequestState(seriesId) {
+  const [episodes, queue, history] = await Promise.all([
+    servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/episode", { query: { seriesId: String(seriesId), includeEpisodeFile: "true" } }),
+    getSonarrQueue(),
+    servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/history", {
+      query: { page: "1", pageSize: "100", sortKey: "date", sortDirection: "descending", includeEpisode: "true" }
+    })
+  ]);
+  return {
+    episodes,
+    queue: queue.filter((record) => Number(record.seriesId || record.series?.id) === Number(seriesId)),
+    recentGrabbedEpisodeIds: recentEpisodeGrabs(Array.isArray(history) ? history : history.records || [])
+  };
+}
+
+async function getSonarrQueue() {
+  const queue = await servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/queue", {
+    query: { page: "1", pageSize: "1000", includeUnknownMovieItems: "true", includeSeries: "true", includeEpisode: "true" }
+  });
+  return Array.isArray(queue) ? queue : queue.records || [];
+}
+
+function recentEpisodeGrabs(records, now = Date.now()) {
+  return records.filter((record) => String(record.eventType || "").toLowerCase() === "grabbed")
+    .filter((record) => now - new Date(record.date || 0).getTime() <= 30000)
+    .map((record) => Number(record.episodeId || record.episode?.id)).filter(Boolean);
+}
+
+function queueNeedsAttention(record) {
+  return record.status === "warning" || record.trackedDownloadStatus === "warning";
+}
+
+function duplicateSeriesResult(status, message) {
+  return { ok: true, type: "series", status, message };
+}
+
+async function withSeriesSearchLock(key, operation) {
+  if (seriesSearchLocks.has(key)) return duplicateSeriesResult("searching", "This search is already running.");
+  seriesSearchLocks.set(key, Date.now());
+  try {
+    return await operation();
+  } finally {
+    seriesSearchLocks.delete(key);
+  }
 }
 
 async function ensureSeriesQualityProfile(seriesId) {
@@ -513,7 +595,7 @@ async function getEpisodeReleases(episodeId) {
 
   return rankAndLimitReleases(items, 5).map((release, index) => {
     const selectionId = crypto.randomUUID();
-    releaseSelections.set(selectionId, { release, service: "sonarr", expiresAt: Date.now() + 1000 * 60 * 15 });
+    releaseSelections.set(selectionId, { release, service: "sonarr", episodeId, expiresAt: Date.now() + 1000 * 60 * 15 });
     return normalizeRelease(release, selectionId, index === 0 && !release.rejected && !(release.rejections || []).length);
   });
 }
@@ -545,6 +627,16 @@ async function grabRelease(selectionId, expectedService) {
   const baseUrl = expectedService === "radarr" ? config.radarrUrl : config.sonarrUrl;
   const apiKey = expectedService === "radarr" ? config.radarrApiKey : config.sonarrApiKey;
   requireServarrKey(apiKey, expectedService === "radarr" ? "RADARR_API_KEY" : "SONARR_API_KEY");
+  if (expectedService === "sonarr" && selection.episodeId) {
+    const episode = await servarrRequest(config.sonarrUrl, config.sonarrApiKey, `/api/v3/episode/${selection.episodeId}`);
+    if (episode.hasFile) return duplicateSeriesResult("downloaded", "Episode is already downloaded.");
+    if (!episode.monitored) return duplicateSeriesResult("unavailable", "Episode is not monitored in Sonarr.");
+    if (episode.airDateUtc && new Date(episode.airDateUtc).getTime() > Date.now()) return duplicateSeriesResult("unavailable", "Episode has not aired yet.");
+    if (isEpisodeInActiveSeasonJob(episode.seriesId, selection.episodeId)) return duplicateSeriesResult("searching", "This episode is already covered by the running season search.");
+    const queue = await getSonarrQueue();
+    const queued = queue.find((record) => Number(record.episodeId || record.episode?.id) === Number(selection.episodeId));
+    if (queued) return duplicateSeriesResult(queueNeedsAttention(queued) ? "needs_attention" : "downloading", queueNeedsAttention(queued) ? "Episode download needs attention in Activity." : "Episode is already downloading.");
+  }
   await servarrRequest(baseUrl, apiKey, "/api/v3/release", {
     method: "POST",
     body: selection.release
@@ -1021,12 +1113,16 @@ async function getActivity() {
   const [downloads, radarr, sonarr] = await Promise.all([
     getDownloads(),
     getServarrActivity(config.radarrUrl, config.radarrApiKey, "movie"),
-    getServarrActivity(config.sonarrUrl, config.sonarrApiKey, "series")
+    getServarrActivity(config.sonarrUrl, config.sonarrApiKey, "series"),
+    ensureDownloadHistoryIndex()
   ]);
 
   const downloadsById = new Map(downloads.filter((item) => item.hash).map((item) => [item.hash.toLowerCase(), item]));
   const allHistory = [...radarr.history, ...sonarr.history];
-  const importedIds = new Set(allHistory.filter((item) => item.phase === "ready" && item.downloadId).map((item) => item.downloadId.toLowerCase()));
+  const importedIds = new Set([
+    ...allHistory.filter((item) => item.phase === "ready" && item.downloadId).map((item) => item.downloadId.toLowerCase()),
+    ...[...downloadHistoryIndex.entries()].filter(([, item]) => item.phase === "ready").map(([hash]) => hash)
+  ]);
   const activeDownloadIds = new Set();
   const activeRows = [...radarr.queue, ...sonarr.queue].map((item) => {
     const download = item.downloadId ? downloadsById.get(item.downloadId.toLowerCase()) : null;
@@ -1043,16 +1139,15 @@ async function getActivity() {
       phase: item.hasWarning ? "attention" : (download?.percent ?? item.progress) >= 100 ? "importing" : "downloading"
     };
   });
-  const active = groupSeasonActivity(groupQueueItems(activeRows));
-
-  const unmatched = downloads
+  const unmatchedRows = downloads
     .filter((download) => !activeDownloadIds.has(download.hash.toLowerCase()))
     .map((download) => {
       const imported = importedIds.has(download.hash.toLowerCase());
       const stalledDownload = download.percent < 100 && download.state.toLowerCase().includes("stall");
-      return {
+      return enrichDownloadWithHistory({
       id: `qbit:${download.hash}`,
       hash: download.hash,
+      downloadId: download.hash,
       controllable: true,
       torrentState: download.state,
       title: download.name,
@@ -1061,11 +1156,16 @@ async function getActivity() {
       phase: imported ? "ready" : download.percent >= 100 ? "seeding" : stalledDownload ? "attention" : "downloading",
       status: imported ? "Imported · seeding" : download.state,
       progress: download.percent,
+      size: download.size,
       speed: download.dlspeed,
       eta: download.eta,
       message: stalledDownload ? "Transfer is stalled." : ""
-    };
+      }, downloadHistoryIndex);
     });
+  const groupableUnmatched = unmatchedRows.filter((item) => item.mediaType === "series" && item.seriesId && item.seasonNumber !== null && item.seasonNumber !== undefined);
+  const groupedActive = groupSeasonActivity(groupQueueItems([...activeRows, ...groupableUnmatched]));
+  const active = await enrichSeasonActivity(addRecentSeasonGroups(groupedActive, sonarr.seasonHints));
+  const unmatched = unmatchedRows.filter((item) => !groupableUnmatched.includes(item));
 
   const recent = allHistory
     .filter((item) => item.phase !== "ready")
@@ -1077,13 +1177,63 @@ async function getActivity() {
   return [...active, ...unmatched, ...recent];
 }
 
+async function ensureDownloadHistoryIndex() {
+  if (downloadHistoryRefreshPromise) return downloadHistoryRefreshPromise;
+  if (Date.now() - downloadHistoryRefreshedAt < DOWNLOAD_HISTORY_REFRESH_MS) return;
+  downloadHistoryRefreshPromise = refreshDownloadHistoryIndex(downloadHistoryIndex.size === 0 ? 1000 : 100)
+    .catch((error) => {
+      downloadHistoryRefreshedAt = Date.now();
+      console.warn(`Sonarr history index refresh failed: ${error.publicMessage || error.message}`);
+    })
+    .finally(() => { downloadHistoryRefreshPromise = null; });
+  return downloadHistoryRefreshPromise;
+}
+
+async function refreshDownloadHistoryIndex(pageSize) {
+  const history = await servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/history", {
+    query: { page: "1", pageSize: String(pageSize), sortKey: "date", sortDirection: "descending", includeSeries: "true", includeEpisode: "true" }
+  });
+  const records = Array.isArray(history) ? history : history.records || [];
+  const now = Date.now();
+
+  for (const record of [...records].reverse()) {
+    const hash = String(record.downloadId || "").toLowerCase();
+    const seriesId = Number(record.seriesId || record.series?.id || 0);
+    const eventTime = new Date(record.date || 0).getTime();
+    if (!hash || !seriesId || !record.episode || !eventTime || now - eventTime > DOWNLOAD_HISTORY_RETENTION_MS) continue;
+    const existing = downloadHistoryIndex.get(hash);
+    downloadHistoryIndex.delete(hash);
+    downloadHistoryIndex.set(hash, {
+      downloadId: hash,
+      mediaType: "series",
+      source: "Sonarr",
+      seriesId,
+      seriesTitle: record.series?.title || existing?.seriesTitle || "Series",
+      seasonNumber: record.episode.seasonNumber,
+      episodeNumber: record.episode.episodeNumber,
+      episodeId: record.episodeId || record.episode.id || existing?.episodeId || null,
+      displayTitle: `S${String(record.episode.seasonNumber).padStart(2, "0")}E${String(record.episode.episodeNumber).padStart(2, "0")} · ${record.episode.title || "Episode"}`,
+      phase: historyPhase(record.eventType) || existing?.phase || "",
+      seenAt: eventTime
+    });
+  }
+
+  for (const [hash, item] of downloadHistoryIndex) {
+    if (now - item.seenAt > DOWNLOAD_HISTORY_RETENTION_MS) downloadHistoryIndex.delete(hash);
+  }
+  while (downloadHistoryIndex.size > DOWNLOAD_HISTORY_MAX_ENTRIES) {
+    downloadHistoryIndex.delete(downloadHistoryIndex.keys().next().value);
+  }
+  downloadHistoryRefreshedAt = now;
+}
+
 async function getServarrActivity(baseUrl, apiKey, mediaType) {
   const [queue, history] = await Promise.all([
     servarrRequest(baseUrl, apiKey, "/api/v3/queue", {
       query: { page: "1", pageSize: "100", includeUnknownMovieItems: "true", includeSeries: "true", includeEpisode: "true", includeMovie: "true" }
     }),
     servarrRequest(baseUrl, apiKey, "/api/v3/history", {
-      query: { page: "1", pageSize: "50", sortKey: "date", sortDirection: "descending" }
+      query: { page: "1", pageSize: "50", sortKey: "date", sortDirection: "descending", includeSeries: "true", includeEpisode: "true" }
     })
   ]);
 
@@ -1110,8 +1260,52 @@ async function getServarrActivity(baseUrl, apiKey, mediaType) {
       hasWarning: record.status === "warning" || record.trackedDownloadStatus === "warning",
       message: flattenStatusMessages(record.statusMessages)
     })),
-    history: uniqueRecentHistory(historyRecords, mediaType)
+    history: uniqueRecentHistory(historyRecords, mediaType),
+    seasonHints: mediaType === "series" ? recentSeasonHints(historyRecords) : []
   };
+}
+
+function recentSeasonHints(records) {
+  const seen = new Set();
+  const hints = [];
+  for (const record of records) {
+    const seriesId = Number(record.seriesId || record.series?.id || 0);
+    const seasonNumber = Number(record.episode?.seasonNumber);
+    if (!seriesId || !Number.isInteger(seasonNumber)) continue;
+    const key = `${seriesId}:${seasonNumber}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    hints.push({ seriesId, seasonNumber, seriesTitle: record.series?.title || "Series" });
+    if (hints.length >= 4) break;
+  }
+  return hints;
+}
+
+function addRecentSeasonGroups(items, hints) {
+  const existing = new Set(items.filter((item) => item.type === "season").map((item) => `${item.seriesId}:${item.seasonNumber}`));
+  const recent = hints
+    .filter((hint) => !existing.has(`${hint.seriesId}:${hint.seasonNumber}`))
+    .map((hint) => ({
+      id: `series:${hint.seriesId}:season:${hint.seasonNumber}`,
+      type: "season",
+      title: `${hint.seriesTitle} · Season ${hint.seasonNumber}`,
+      mediaType: "series",
+      source: "Sonarr",
+      seriesId: hint.seriesId,
+      seasonNumber: hint.seasonNumber,
+      phase: "ready",
+      status: "Downloaded",
+      progress: 100,
+      size: 0,
+      speed: 0,
+      eta: 0,
+      itemCount: 0,
+      controllable: false,
+      hashes: [],
+      torrentState: "",
+      children: []
+    }));
+  return [...items, ...recent];
 }
 
 function uniqueRecentHistory(records, mediaType) {
@@ -1129,6 +1323,14 @@ function uniqueRecentHistory(records, mediaType) {
       mediaType,
       source: mediaType === "movie" ? "Radarr" : "Sonarr",
       downloadId: record.downloadId || "",
+      seriesId: record.seriesId || record.series?.id || null,
+      seriesTitle: record.series?.title || "",
+      seasonNumber: record.episode?.seasonNumber ?? null,
+      episodeNumber: record.episode?.episodeNumber ?? null,
+      episodeId: record.episodeId || record.episode?.id || null,
+      displayTitle: record.episode
+        ? `S${String(record.episode.seasonNumber).padStart(2, "0")}E${String(record.episode.episodeNumber).padStart(2, "0")} · ${record.episode.title || "Episode"}`
+        : record.sourceTitle || record.movie?.title || record.series?.title || "Untitled download",
       phase,
       status: record.eventType,
       progress: phase === "ready" ? 100 : 0,
@@ -1140,6 +1342,28 @@ function uniqueRecentHistory(records, mediaType) {
     if (result.length >= 8) break;
   }
   return result;
+}
+
+async function enrichSeasonActivity(items) {
+  const seasonGroups = items.filter((item) => item.type === "season");
+  const seriesIds = [...new Set(seasonGroups.map((item) => item.seriesId).filter(Boolean))];
+  const episodeSets = await Promise.all(seriesIds.map(async (seriesId) => ({
+    seriesId,
+    episodes: await servarrRequest(config.sonarrUrl, config.sonarrApiKey, "/api/v3/episode", {
+      query: { seriesId: String(seriesId), includeEpisodeFile: "true" }
+    })
+  })));
+  const episodesBySeries = new Map(episodeSets.map((entry) => [entry.seriesId, entry.episodes || []]));
+  return filterEmptySeasonActivity(items.map((item) => item.type === "season"
+    ? mergeSeasonEpisodeActivity(item, episodesBySeries.get(item.seriesId) || [])
+    : item));
+}
+
+async function deleteEpisodeFile(episodeFileId) {
+  requireServarrKey(config.sonarrApiKey, "SONARR_API_KEY");
+  await servarrRequest(config.sonarrUrl, config.sonarrApiKey, `/api/v3/episodefile/${episodeFileId}`, {
+    method: "DELETE"
+  });
 }
 
 function flattenStatusMessages(messages = []) {

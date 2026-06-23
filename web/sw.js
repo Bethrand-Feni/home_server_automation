@@ -1,5 +1,5 @@
-const CACHE_NAME = "plex-flow-v21";
-const ASSETS = ["/", "/index.html", "/styles.css?v=21", "/app.js?v=21", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "plex-flow-v27";
+const ASSETS = ["/", "/index.html", "/styles.css?v=27", "/app.js?v=27", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
